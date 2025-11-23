@@ -1,0 +1,122 @@
+import pandas as pd
+import numpy as np
+from sklearn.feature_extraction import DictVectorizer
+from sklearn import svm
+from sklearn.metrics import classification_report
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import LabelEncoder
+import nltk
+
+# Load and preprocess the data
+def load_data(file_path):
+    data = []
+    with open(file_path, 'r') as file:
+        sentence = []
+        for line in file:
+            if line.strip() == '':
+                if sentence:
+                    data.append(sentence)
+                    sentence = []
+            else:
+                word, pos, chunk, ne = line.strip().split()
+                sentence.append((word, pos, chunk, ne))
+        if sentence:
+            data.append(sentence)
+    return data
+
+train_data = load_data('/mnt/data/eng.train')
+valid_data = load_data('/mnt/data/eng.testa')
+test_data = load_data('/mnt/data/eng.testb')
+
+# Feature extraction
+def word2features(sentence, i):
+    word = sentence[i][0]
+    postag = sentence[i][1]
+    
+    features = {
+        'word': word,
+        'is_upper': word.isupper(),
+        'is_title': word.istitle(),
+        'is_digit': word.isdigit(),
+        'postag': postag,
+        'word[-1]': word[-1],
+        'word[-2:]': word[-2:],
+        'word[:1]': word[:1],
+        'word[:2]': word[:2],
+    }
+    if i > 0:
+        word1 = sentence[i-1][0]
+        postag1 = sentence[i-1][1]
+        features.update({
+            '-1:word': word1,
+            '-1:postag': postag1,
+        })
+    else:
+        features['BOS'] = True
+
+    if i < len(sentence)-1:
+        word1 = sentence[i+1][0]
+        postag1 = sentence[i+1][1]
+        features.update({
+            '+1:word': word1,
+            '+1:postag': postag1,
+        })
+    else:
+        features['EOS'] = True
+    
+    return features
+
+def sentence_to_features(sentence):
+    return [word2features(sentence, i) for i in range(len(sentence))]
+
+def sentence_to_labels(sentence):
+    return [label for token, postag, chunk, label in sentence]
+
+# Convert data for model input
+X_train = [sentence_to_features(s) for s in train_data]
+y_train = [sentence_to_labels(s) for s in train_data]
+X_valid = [sentence_to_features(s) for s in valid_data]
+y_valid = [sentence_to_labels(s) for s in valid_data]
+X_test = [sentence_to_features(s) for s in test_data]
+y_test = [sentence_to_labels(s) for s in test_data]
+
+# Flatten the data for SVM training
+X_train_flat = [item for sublist in X_train for item in sublist]
+y_train_flat = [item for sublist in y_train for item in sublist]
+X_test_flat = [item for sublist in X_test for item in sublist]
+y_test_flat = [item for sublist in y_test for item in sublist]
+
+# Encode features and labels
+vec = DictVectorizer(sparse=False)
+X_train_vec = vec.fit_transform(X_train_flat)
+X_test_vec = vec.transform(X_test_flat)
+
+le = LabelEncoder()
+y_train_enc = le.fit_transform(y_train_flat)
+y_test_enc = le.transform(y_test_flat)
+
+# Train SVM model
+svm_model = svm.LinearSVC(max_iter=1000, dual=False)
+svm_model.fit(X_train_vec, y_train_enc)
+
+# Predict on test data
+y_pred_enc = svm_model.predict(X_test_vec)
+y_pred = le.inverse_transform(y_pred_enc)
+
+# Print classification report
+print(classification_report(y_test_flat, y_pred))
+
+# Example for using the model on a sample input
+def predict_nei(sentence):
+    features = sentence_to_features(sentence)
+    features_vec = vec.transform(features)
+    predictions_enc = svm_model.predict(features_vec)
+    predictions = le.inverse_transform(predictions_enc)
+    output = []
+    for (word, tag), label in zip(sentence, predictions):
+        output.append(f"{word}_{label}")
+    return " ".join(output)
+
+# Test the function on a custom example
+sample_sentence = [('Delhi', 'NNP'), ('is', 'VBZ'), ('the', 'DT'), ('capital', 'NN'), ('of', 'IN'), ('India', 'NNP')]
+print(predict_nei(sample_sentence))
